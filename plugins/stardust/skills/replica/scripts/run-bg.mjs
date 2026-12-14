@@ -123,6 +123,7 @@ import { closeSync, existsSync, mkdirSync, openSync, readdirSync, readFileSync, 
 import { basename, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { DEADLINE_EXIT, runCapped } from './run-capped.mjs';
+import { beginSpan, configFromEnv, endSpan, restoreSpan, serializeSpan, toolIdentity } from './trace.mjs';
 
 export const DEFAULT_DIR = 'stardust/.work/replica/bg';
 export const DEFAULT_TIMEOUT_SEC = 900;
@@ -295,7 +296,11 @@ export function start(dir, name, cmd, args, { timeoutSec = null, slots = DEFAULT
       : { sec: DEFAULT_TIMEOUT_SEC, source: 'default', note: h ? `${h.script} gave no usable deadline hint (${h.why}) — the default ${DEFAULT_TIMEOUT_SEC}s applies` : null };
   }
   // Written once, before the spawn; from here on the wrapper is the file's only writer.
-  const st = { name, cmd, args, cwd: process.cwd(), timeoutSec: deadline.sec, timeoutSource: deadline.source, slots, queuedAt: new Date().toISOString(), wrapperPid: null, wrapperStart: null, launchedAt: null, childPid: null, childStart: null, endedAt: null, exit: null, timedOut: false };
+  const traceConfig = configFromEnv();
+  const queueSpan = traceConfig
+    ? beginSpan(traceConfig, { stage: 'instrument-queue', category: 'tool', tool: 'run-bg.queue' })
+    : null;
+  const st = { name, cmd, args, cwd: process.cwd(), timeoutSec: deadline.sec, timeoutSource: deadline.source, slots, queuedAt: new Date().toISOString(), wrapperPid: null, wrapperStart: null, launchedAt: null, childPid: null, childStart: null, endedAt: null, exit: null, timedOut: false, ...(queueSpan ? { trace: { config: traceConfig, queueSpan: serializeSpan(queueSpan), tool: toolIdentity(cmd, args) } } : {}) };
   writeState(dir, st);
   const fd = openSync(logPath(dir, name), 'w');
   const child = spawn(process.execPath, [SELF, '__run', '--dir', dir, '--name', name], { detached: true, stdio: ['ignore', fd, fd], cwd: process.cwd(), env: process.env });
@@ -316,12 +321,53 @@ async function runWrapper(dir, name) {
     if (running < st.slots && ahead === 0) break;
     await sleep(Math.min(POLL_MS, 1000));
   }
+  let executionSpan = null;
+  if (st.trace) {
+    try {
+      const config = st.trace.config;
+      endSpan(restoreSpan(config, st.trace.queueSpan), { outcome: 'completed' });
+      executionSpan = beginSpan(config, {
+        parentSpanId: st.trace.queueSpan.spanId,
+        dependsOnSpanIds: [st.trace.queueSpan.spanId],
+        stage: config.stage || 'instrument',
+        category: config.category || 'tool',
+        tool: st.trace.tool,
+        page: config.page,
+        templateFamily: config.templateFamily,
+        block: config.block,
+        viewport: config.viewport,
+        attempt: config.attempt,
+        modelId: config.modelId,
+      });
+      st.trace.executionSpan = serializeSpan(executionSpan);
+      process.env.STARDUST_REPLICA_TRACE_PARENT_ID = executionSpan.spanId;
+    } catch (error) {
+      const endedAt = new Date().toISOString();
+      const message = `run-bg: trace start failed for ${name}: ${error.message || String(error)}`;
+      writeState(dir, { ...st, endedAt, exit: 1, timedOut: false, traceError: message });
+      console.error(message);
+      process.exitCode = 1;
+      return;
+    }
+  }
   const run = runCapped(st.cmd, st.args, { timeoutSec: st.timeoutSec, label: name }); // spawns synchronously
   const child = childOf(process.pid);
   st = writeState(dir, { ...st, launchedAt: new Date().toISOString(), childPid: child?.pid ?? null, childStart: child?.start ?? null });
   console.log(`run-bg: ${name} launched ${st.launchedAt} (timeout ${st.timeoutSec || 'none'}s${st.timeoutSource ? `, ${st.timeoutSource}` : ''}): ${[st.cmd, ...st.args].join(' ')}`);
   const code = await run;
-  writeState(dir, { ...st, endedAt: new Date().toISOString(), exit: code, timedOut: code === DEADLINE_EXIT });
+  let traceError = null;
+  if (executionSpan) {
+    try {
+      const categoryOutcome = code === DEADLINE_EXIT ? 'timeout' : code === 3 || code === 7 ? 'blocked' : code === 2 ? 'regression' : code === 0 ? 'completed' : 'error';
+      const log = readFileSync(logPath(dir, name), 'utf8');
+      const retries = (log.match(/^gate\.sh: .+ — retrying once\b/gm) || []).length;
+      endSpan(executionSpan, { outcome: categoryOutcome, exitCode: code, retries });
+    } catch (error) {
+      traceError = `run-bg: trace end failed for ${name}: ${error.message || String(error)}`;
+      console.error(traceError);
+    }
+  }
+  writeState(dir, { ...st, endedAt: new Date().toISOString(), exit: code, timedOut: code === DEADLINE_EXIT, ...(traceError ? { traceError } : {}) });
   console.log(`run-bg: ${name} ended exit=${code}`);
   process.exitCode = code;
 }

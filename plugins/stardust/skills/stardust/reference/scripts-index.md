@@ -59,8 +59,9 @@ Run the copies under `stardust/scripts/<skill>/`. Read this before `--help`. Ful
 - `replica/reference-url.mjs` — live URL is the inventory page? (gate.sh) — `<slug> <live-url>`; exit 7 = another rendering
 - `replica/rounds.mjs` — round cap ledger, exit 6 — `check|record|decide|status <dir> --stage <s>`; `count <root>`
 - `replica/row-profile.mjs` — row luminance profile — `<a.png> [<b.png> --color #rrggbb]`
-- `replica/run-bg.mjs` — background jobs, bounded wait — `start --name <j> [--slots 3] -- <cmd>`; `wait [--max ≤110]`; `log <j>`
-- `replica/run-capped.mjs` — deadline wrapper, exit 124 — `--timeout <s> -- <cmd>`
+- `replica/run-bg.mjs` — jobs — `start --name`; `wait ≤100s`; `log`
+- `replica/trace.mjs` — trace — `begin|end|event|report`
+- `replica/run-capped.mjs` — deadline wrapper — `--timeout <s> -- <cmd>`
 - `replica/section.mjs` — one Markdown section / outline — `<doc.md> --list | "<heading re>" [--all --max-lines]`
 - `replica/sibling-variance.mjs` — template deltas across siblings — `<archetypeURL> <siblingURL>… --probe name=<sel>`
 - `replica/source-spec.mjs` — box/font spec — `capture <live> --slug <s> [--widths 1440,360]`; `compare <spec> <build> [--tol 2]`; `view <spec>`; exit 2 = off

@@ -321,6 +321,7 @@ design/                                    ← promoted (Phase 2); then follows 
 - `reference/recreation-procedure.md` — Phase 3; `reference/source-fidelity-gate.md`
   — the gate, through the delivery gates and residual logging.
 - `reference/handoff-contract.md` — Phase 5 contract card.
+- `reference/tracing.md` — opt-in, local-only run instrumentation and report contract.
 - `reference/reading-discipline.md`, `reference/first-page-first.md`,
   `reference/extend-pass.md`.
 - `../diff/SKILL.md` — the probes replica reuses, the header contract.
